@@ -1,0 +1,218 @@
+# YouTube Playlist Manifest Generator
+
+The Bash script `playlist-generator.sh` and the native Windows PowerShell
+script `playlist-generator.ps1` use
+[`yt-dlp`](https://github.com/yt-dlp/yt-dlp) to read a YouTube playlist and
+create a JSON manifest containing each available video's ID and duration. They
+read playlist metadata only; they do not download the videos.
+
+For example, this Bash command:
+
+```text
+./playlist-generator.sh 'https://www.youtube.com/watch?v=qeMFqkcPYcg&list=PLpYWKGMgRA1uU9lyMtR8vQBzc4HrjpqYu'
+```
+
+creates `PLpYWKGMgRA1uU9lyMtR8vQBzc4HrjpqYu.json` in the current directory:
+
+```json
+[
+  {"id":"qeMFqkcPYcg","duration":215},
+  {"id":"CdqoNKCCt7A","duration":263},
+  {"id":"ST86JM1RPl0","duration":191},
+  ...
+]
+```
+
+On Windows, the equivalent PowerShell command is:
+
+```powershell
+.\playlist-generator.ps1 'https://www.youtube.com/watch?v=qeMFqkcPYcg&list=PLpYWKGMgRA1uU9lyMtR8vQBzc4HrjpqYu'
+```
+
+## Requirements
+
+- `yt-dlp` available on your `PATH`
+- Bash on macOS or Linux
+- Windows PowerShell 5.1 or PowerShell 7 on Windows
+
+The scripts do not require `jq`, Python, or FFmpeg. If you install `yt-dlp`
+with Python, then Python is required by that installation of `yt-dlp`, but not
+by the generator scripts themselves.
+
+See the official
+[`yt-dlp` installation guide](https://github.com/yt-dlp/yt-dlp/wiki/Installation)
+for every supported installation method.
+
+## macOS
+
+1. Open Terminal.
+
+2. Install `yt-dlp`. With [Homebrew](https://brew.sh/):
+
+   ```bash
+   brew install yt-dlp
+   ```
+
+   Alternatively, install it with Python:
+
+   ```bash
+   python3 -m pip install -U "yt-dlp[default]"
+   ```
+
+3. Change to the directory containing the script and make it executable. The
+   second command is harmless if it is already executable:
+
+   ```bash
+   cd /path/to/youtube-manifest-generator
+   chmod +x playlist-generator.sh
+   ```
+
+4. Run it with the playlist URL in quotes:
+
+   ```bash
+   ./playlist-generator.sh 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+   ```
+
+## Linux
+
+1. Open a terminal.
+
+2. Install `yt-dlp`. One distribution-independent option is the official
+   release binary:
+
+   ```bash
+   mkdir -p "$HOME/.local/bin"
+   curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o "$HOME/.local/bin/yt-dlp"
+   chmod a+rx "$HOME/.local/bin/yt-dlp"
+   export PATH="$HOME/.local/bin:$PATH"
+   ```
+
+   To make that `PATH` change persist, add this line to `~/.bashrc` or the
+   startup file for your shell:
+
+   ```bash
+   export PATH="$HOME/.local/bin:$PATH"
+   ```
+
+   You can instead use a supported package manager. Examples from the official
+   installation guide include:
+
+   ```bash
+   # Homebrew on Linux
+   brew install yt-dlp
+
+   # Arch Linux
+   sudo pacman -Syu yt-dlp
+
+   # Snap
+   sudo snap install --edge yt-dlp
+
+   # Alpine Linux
+   doas apk -U add yt-dlp
+   ```
+
+3. Change to the project directory, make the script executable, and run it:
+
+   ```bash
+   cd /path/to/youtube-manifest-generator
+   chmod +x playlist-generator.sh
+   ./playlist-generator.sh 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+   ```
+
+## Windows
+
+The PowerShell version runs natively on Windows. It does not require WSL, Git
+Bash, or a Unix-like environment.
+
+1. Open PowerShell and install `yt-dlp` with Windows Package Manager:
+
+   ```powershell
+   winget install --source winget --id yt-dlp.yt-dlp
+   ```
+
+   Scoop and Chocolatey are also supported:
+
+   ```powershell
+   scoop install yt-dlp
+   # or
+   choco install yt-dlp
+   ```
+
+2. Close and reopen PowerShell so it can find the newly installed command, then
+   verify the installation:
+
+   ```powershell
+   yt-dlp --version
+   ```
+
+3. Change to the directory containing the scripts:
+
+   ```powershell
+   cd C:\Users\YourName\Downloads\youtube-manifest-generator
+   ```
+
+4. Run the PowerShell script with the playlist URL in quotes:
+
+   ```powershell
+   .\playlist-generator.ps1 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+   ```
+
+   If Windows reports that script execution is disabled, allow scripts only
+   for the current PowerShell process, then run it again:
+
+   ```powershell
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+   .\playlist-generator.ps1 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+   ```
+
+   This temporary execution-policy change ends when you close that PowerShell
+   window.
+
+## Usage notes
+
+- Always quote the playlist URL. An unquoted `&` has a special meaning in Bash
+  and in newer versions of PowerShell.
+- Both `youtube.com/playlist?list=...` and
+  `youtube.com/watch?v=...&list=...` URLs are accepted.
+- The output filename comes from the URL's `list` parameter and is written to
+  the directory from which you run the script.
+- Private, deleted, or otherwise unavailable videos may not have a duration.
+  The script prints a warning and skips those entries.
+- The output file is replaced only after a valid, non-empty manifest has been
+  generated.
+
+## Troubleshooting
+
+### `yt-dlp` is not installed
+
+Install it using the instructions for your operating system, then open a new
+terminal and verify that it is available:
+
+```bash
+yt-dlp --version
+```
+
+### `Permission denied` on macOS or Linux
+
+Make the script executable:
+
+```bash
+chmod +x playlist-generator.sh
+```
+
+You can also invoke it explicitly with Bash:
+
+```bash
+bash playlist-generator.sh 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+```
+
+### YouTube extraction errors
+
+YouTube changes frequently. Update `yt-dlp` using the same installation method
+you originally used, then try again. Common update commands include:
+
+```bash
+brew upgrade yt-dlp
+python3 -m pip install -U "yt-dlp[default]"
+yt-dlp -U
+```
