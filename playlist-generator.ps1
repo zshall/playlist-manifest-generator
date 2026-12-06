@@ -1,16 +1,10 @@
-[CmdletBinding()]
-param(
-    [Parameter(Position = 0)]
-    [string] $PlaylistUrl
-)
-
 Set-StrictMode -Version 2.0
 
 $InstallUrl = 'https://github.com/yt-dlp/yt-dlp/wiki/Installation'
 
 function Write-Usage {
     [Console]::Error.WriteLine(
-        'Usage: .\playlist-generator.ps1 <youtube-playlist-url>'
+        'Usage: .\playlist-generator.ps1 [--format youtube-playlist|loop] <youtube-playlist-url>'
     )
 }
 
@@ -26,7 +20,50 @@ function Stop-WithError {
     exit $ExitCode
 }
 
+$Format = 'youtube-playlist'
+$PlaylistUrl = $null
+
+for ($index = 0; $index -lt $args.Count; $index += 1) {
+    $argument = [string] $args[$index]
+
+    if ($argument -eq '--format' -or $argument -eq '-Format') {
+        if ($index + 1 -ge $args.Count) {
+            [Console]::Error.WriteLine('Error: --format requires a value.')
+            Write-Usage
+            exit 2
+        }
+        $index += 1
+        $Format = [string] $args[$index]
+    }
+    elseif ($argument.StartsWith('--format=')) {
+        $Format = $argument.Substring('--format='.Length)
+    }
+    elseif ($argument -eq '-h' -or $argument -eq '--help') {
+        Write-Usage
+        exit 0
+    }
+    elseif ($argument.StartsWith('-')) {
+        [Console]::Error.WriteLine("Error: unknown option: $argument")
+        Write-Usage
+        exit 2
+    }
+    elseif ($null -ne $PlaylistUrl) {
+        [Console]::Error.WriteLine('Error: only one playlist URL may be provided.')
+        Write-Usage
+        exit 2
+    }
+    else {
+        $PlaylistUrl = $argument
+    }
+}
+
 if ([string]::IsNullOrWhiteSpace($PlaylistUrl)) {
+    Write-Usage
+    exit 2
+}
+
+if ($Format -notin @('youtube-playlist', 'loop')) {
+    [Console]::Error.WriteLine("Error: unsupported format: $Format")
     Write-Usage
     exit 2
 }
@@ -117,10 +154,19 @@ foreach ($entry in $entries) {
         [Globalization.CultureInfo]::InvariantCulture
     )
 
-    $items.Add([PSCustomObject]@{
-        id       = $videoId
-        duration = $duration
-    })
+    if ($Format -eq 'youtube-playlist') {
+        $items.Add([PSCustomObject]@{
+            id       = $videoId
+            duration = $duration
+        })
+    }
+    else {
+        $items.Add([PSCustomObject]@{
+            engine   = 'video'
+            props    = "https://www.youtube.com/watch?v=$videoId"
+            duration = $duration
+        })
+    }
 }
 
 if ($items.Count -eq 0) {
@@ -131,8 +177,17 @@ $outputFile = Join-Path -Path (Get-Location).Path -ChildPath "$playlistId.json"
 $outputTemp = Join-Path -Path (Get-Location).Path -ChildPath ".$playlistId.json.$([Guid]::NewGuid().ToString('N')).tmp"
 
 try {
-    # -InputObject preserves the outer JSON array even for a one-video playlist.
-    $json = ConvertTo-Json -InputObject ($items.ToArray()) -Depth 2
+    if ($Format -eq 'youtube-playlist') {
+        # -InputObject preserves the array even for a one-video playlist.
+        $json = ConvertTo-Json -InputObject ($items.ToArray()) -Depth 2
+    }
+    else {
+        $manifest = [PSCustomObject]@{
+            version = 1
+            content = $items.ToArray()
+        }
+        $json = ConvertTo-Json -InputObject $manifest -Depth 3
+    }
     $utf8WithoutBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
     [IO.File]::WriteAllText(
         $outputTemp,

@@ -5,10 +5,56 @@ set -euo pipefail
 readonly INSTALL_URL="https://github.com/yt-dlp/yt-dlp/wiki/Installation"
 
 usage() {
-  printf 'Usage: %s <youtube-playlist-url>\n' "${0##*/}" >&2
+  printf 'Usage: %s [--format youtube-playlist|loop] <youtube-playlist-url>\n' \
+    "${0##*/}" >&2
 }
 
-if [[ $# -ne 1 ]]; then
+format=youtube-playlist
+playlist_url=
+
+while (($# > 0)); do
+  case $1 in
+    --format)
+      if (($# < 2)); then
+        printf 'Error: --format requires a value.\n' >&2
+        usage
+        exit 2
+      fi
+      format=$2
+      shift 2
+      ;;
+    --format=*)
+      format=${1#--format=}
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    -*)
+      printf 'Error: unknown option: %s\n' "$1" >&2
+      usage
+      exit 2
+      ;;
+    *)
+      if [[ -n $playlist_url ]]; then
+        printf 'Error: only one playlist URL may be provided.\n' >&2
+        usage
+        exit 2
+      fi
+      playlist_url=$1
+      shift
+      ;;
+  esac
+done
+
+if [[ -z $playlist_url ]]; then
+  usage
+  exit 2
+fi
+
+if [[ $format != youtube-playlist && $format != loop ]]; then
+  printf 'Error: unsupported format: %s\n' "$format" >&2
   usage
   exit 2
 fi
@@ -27,8 +73,6 @@ See the official installation guide for other platforms and methods:
 EOF
   exit 1
 fi
-
-playlist_url=$1
 
 # YouTube playlist IDs are safe filename characters. Extract the `list` query
 # parameter without requiring another URL-parsing dependency.
@@ -70,7 +114,11 @@ if [[ ! -s $entries_file ]]; then
   exit 1
 fi
 
-printf '[\n' >"$output_temp"
+if [[ $format == youtube-playlist ]]; then
+  printf '[\n' >"$output_temp"
+else
+  printf '{\n  "version": 1,\n  "content": [\n' >"$output_temp"
+fi
 first=true
 count=0
 skipped=0
@@ -98,8 +146,17 @@ while IFS=$'\t' read -r video_id duration; do
     printf ',\n' >>"$output_temp"
   fi
 
-  printf '  {"id":"%s","duration":%s}' "$video_id" "$duration" \
-    >>"$output_temp"
+  if [[ $format == youtube-playlist ]]; then
+    printf '  {"id":"%s","duration":%s}' "$video_id" "$duration" \
+      >>"$output_temp"
+  else
+    printf '    {\n' >>"$output_temp"
+    printf '      "engine": "video",\n' >>"$output_temp"
+    printf '      "props": "https://www.youtube.com/watch?v=%s",\n' \
+      "$video_id" >>"$output_temp"
+    printf '      "duration": %s\n' "$duration" >>"$output_temp"
+    printf '    }' >>"$output_temp"
+  fi
   first=false
   ((count += 1))
 done <"$entries_file"
@@ -109,7 +166,11 @@ if ((count == 0)); then
   exit 1
 fi
 
-printf '\n]\n' >>"$output_temp"
+if [[ $format == youtube-playlist ]]; then
+  printf '\n]\n' >>"$output_temp"
+else
+  printf '\n  ]\n}\n' >>"$output_temp"
+fi
 mv "$output_temp" "$output_file"
 
 printf 'Wrote %s video(s) to %s\n' "$count" "$output_file"

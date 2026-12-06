@@ -29,6 +29,66 @@ On Windows, the equivalent PowerShell command is:
 .\playlist-generator.ps1 'https://www.youtube.com/watch?v=qeMFqkcPYcg&list=PLpYWKGMgRA1uU9lyMtR8vQBzc4HrjpqYu'
 ```
 
+## Output formats
+
+Both scripts accept an optional `--format` argument. The option may appear
+before or after the playlist URL.
+
+### YouTube playlist manifest
+
+`youtube-playlist` is the default, so these two commands are equivalent:
+
+```bash
+./playlist-generator.sh 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+./playlist-generator.sh --format youtube-playlist 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+```
+
+On Windows:
+
+```powershell
+.\playlist-generator.ps1 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+.\playlist-generator.ps1 --format youtube-playlist 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+```
+
+This format produces a JSON array of video IDs and durations, as shown above.
+
+### Loop manifest
+
+Use `--format loop` to create a version 1 loop manifest:
+
+```bash
+./playlist-generator.sh --format loop 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+```
+
+On Windows:
+
+```powershell
+.\playlist-generator.ps1 --format loop 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+```
+
+The resulting file has this shape:
+
+```json
+{
+  "version": 1,
+  "content": [
+    {
+      "engine": "video",
+      "props": "https://www.youtube.com/watch?v=qeMFqkcPYcg",
+      "duration": 215
+    },
+    {
+      "engine": "video",
+      "props": "https://www.youtube.com/watch?v=CdqoNKCCt7A",
+      "duration": 263
+    }
+  ]
+}
+```
+
+For now, `version` is always `1`. Every generated entry uses the `video`
+engine and a full YouTube watch URL in `props`.
+
 ## Requirements
 
 - `yt-dlp` available on your `PATH`
