@@ -89,6 +89,30 @@ The resulting file has this shape:
 For now, `version` is always `1`. Every generated entry uses the `video`
 engine and a full YouTube watch URL in `props`.
 
+## Output filename
+
+By default, the output file is named after the playlist ID. Use `-o` or its
+long form, `--output`, to choose a different filename or path. This follows the
+common command-line convention also used by `yt-dlp`.
+
+On macOS or Linux:
+
+```bash
+./playlist-generator.sh -o custom-name.json 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+./playlist-generator.sh --format loop --output manifests/tv-loop.json 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+```
+
+On Windows:
+
+```powershell
+.\playlist-generator.ps1 -o custom-name.json 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+.\playlist-generator.ps1 --format loop --output manifests\tv-loop.json 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+```
+
+The supplied path is used exactly as written; the scripts do not add a `.json`
+extension. The destination directory must already exist. Options may appear
+before or after the playlist URL.
+
 ## Requirements
 
 - `yt-dlp` available on your `PATH`
@@ -234,8 +258,8 @@ Bash, or a Unix-like environment.
   and in newer versions of PowerShell.
 - Both `youtube.com/playlist?list=...` and
   `youtube.com/watch?v=...&list=...` URLs are accepted.
-- The output filename comes from the URL's `list` parameter and is written to
-  the directory from which you run the script.
+- Unless `-o` or `--output` is used, the output filename comes from the URL's
+  `list` parameter and is written to the current directory.
 - Private, deleted, or otherwise unavailable videos may not have a duration.
   The script prints a warning and skips those entries.
 - The output file is replaced only after a valid, non-empty manifest has been

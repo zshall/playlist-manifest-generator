@@ -5,11 +5,12 @@ set -euo pipefail
 readonly INSTALL_URL="https://github.com/yt-dlp/yt-dlp/wiki/Installation"
 
 usage() {
-  printf 'Usage: %s [--format youtube-playlist|loop] <youtube-playlist-url>\n' \
+  printf 'Usage: %s [--format youtube-playlist|loop] [-o|--output file] <youtube-playlist-url>\n' \
     "${0##*/}" >&2
 }
 
 format=youtube-playlist
+output_file=
 playlist_url=
 
 while (($# > 0)); do
@@ -25,6 +26,24 @@ while (($# > 0)); do
       ;;
     --format=*)
       format=${1#--format=}
+      shift
+      ;;
+    -o | --output)
+      if (($# < 2)) || [[ -z $2 ]]; then
+        printf 'Error: %s requires a file path.\n' "$1" >&2
+        usage
+        exit 2
+      fi
+      output_file=$2
+      shift 2
+      ;;
+    --output=*)
+      output_file=${1#--output=}
+      if [[ -z $output_file ]]; then
+        printf 'Error: --output requires a file path.\n' >&2
+        usage
+        exit 2
+      fi
       shift
       ;;
     -h | --help)
@@ -89,14 +108,34 @@ if [[ ! $playlist_id =~ ^[A-Za-z0-9_-]+$ ]]; then
   exit 2
 fi
 
-output_file="${playlist_id}.json"
+if [[ -z $output_file ]]; then
+  output_file="${playlist_id}.json"
+fi
+
+if [[ -d $output_file ]]; then
+  printf 'Error: output path is a directory: %s\n' "$output_file" >&2
+  exit 2
+fi
+
+output_directory=$(dirname -- "$output_file")
+output_basename=$(basename -- "$output_file")
+if [[ ! -d $output_directory ]]; then
+  printf 'Error: output directory does not exist: %s\n' "$output_directory" >&2
+  exit 2
+fi
+
 entries_file=$(mktemp "${TMPDIR:-/tmp}/playlist-generator.entries.XXXXXX")
-output_temp=$(mktemp "./.${playlist_id}.json.XXXXXX")
+output_temp=
 
 cleanup() {
-  rm -f "$entries_file" "$output_temp"
+  rm -f "$entries_file"
+  if [[ -n $output_temp ]]; then
+    rm -f "$output_temp"
+  fi
 }
 trap cleanup EXIT
+
+output_temp=$(mktemp "${output_directory}/.${output_basename}.XXXXXX")
 
 # --yes-playlist is needed when the input is a watch URL containing a playlist.
 # Flat extraction retrieves playlist metadata without downloading any videos.

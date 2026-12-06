@@ -4,7 +4,7 @@ $InstallUrl = 'https://github.com/yt-dlp/yt-dlp/wiki/Installation'
 
 function Write-Usage {
     [Console]::Error.WriteLine(
-        'Usage: .\playlist-generator.ps1 [--format youtube-playlist|loop] <youtube-playlist-url>'
+        'Usage: .\playlist-generator.ps1 [--format youtube-playlist|loop] [-o|--output file] <youtube-playlist-url>'
     )
 }
 
@@ -21,6 +21,7 @@ function Stop-WithError {
 }
 
 $Format = 'youtube-playlist'
+$OutputFile = $null
 $PlaylistUrl = $null
 
 for ($index = 0; $index -lt $args.Count; $index += 1) {
@@ -37,6 +38,28 @@ for ($index = 0; $index -lt $args.Count; $index += 1) {
     }
     elseif ($argument.StartsWith('--format=')) {
         $Format = $argument.Substring('--format='.Length)
+    }
+    elseif ($argument -eq '-o' -or $argument -eq '--output') {
+        if ($index + 1 -ge $args.Count) {
+            [Console]::Error.WriteLine("Error: $argument requires a file path.")
+            Write-Usage
+            exit 2
+        }
+        $index += 1
+        $OutputFile = [string] $args[$index]
+        if ([string]::IsNullOrWhiteSpace($OutputFile)) {
+            [Console]::Error.WriteLine("Error: $argument requires a file path.")
+            Write-Usage
+            exit 2
+        }
+    }
+    elseif ($argument.StartsWith('--output=')) {
+        $OutputFile = $argument.Substring('--output='.Length)
+        if ([string]::IsNullOrWhiteSpace($OutputFile)) {
+            [Console]::Error.WriteLine('Error: --output requires a file path.')
+            Write-Usage
+            exit 2
+        }
     }
     elseif ($argument -eq '-h' -or $argument -eq '--help') {
         Write-Usage
@@ -173,8 +196,35 @@ if ($items.Count -eq 0) {
     Stop-WithError -Message 'no playlist videos had an available duration.'
 }
 
-$outputFile = Join-Path -Path (Get-Location).Path -ChildPath "$playlistId.json"
-$outputTemp = Join-Path -Path (Get-Location).Path -ChildPath ".$playlistId.json.$([Guid]::NewGuid().ToString('N')).tmp"
+if ($null -eq $OutputFile) {
+    $OutputFile = "$playlistId.json"
+}
+
+try {
+    if ([IO.Path]::IsPathRooted($OutputFile)) {
+        $outputPath = [IO.Path]::GetFullPath($OutputFile)
+    }
+    else {
+        $outputPath = [IO.Path]::GetFullPath(
+            (Join-Path -Path (Get-Location).Path -ChildPath $OutputFile)
+        )
+    }
+}
+catch {
+    Stop-WithError -Message "invalid output path: $OutputFile" -ExitCode 2
+}
+
+if (Test-Path -LiteralPath $outputPath -PathType Container) {
+    Stop-WithError -Message "output path is a directory: $OutputFile" -ExitCode 2
+}
+
+$outputDirectory = [IO.Path]::GetDirectoryName($outputPath)
+if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) {
+    Stop-WithError -Message "output directory does not exist: $outputDirectory" -ExitCode 2
+}
+
+$outputName = [IO.Path]::GetFileName($outputPath)
+$outputTemp = Join-Path -Path $outputDirectory -ChildPath ".$outputName.$([Guid]::NewGuid().ToString('N')).tmp"
 
 try {
     if ($Format -eq 'youtube-playlist') {
@@ -194,7 +244,7 @@ try {
         $json + [Environment]::NewLine,
         $utf8WithoutBom
     )
-    Move-Item -LiteralPath $outputTemp -Destination $outputFile -Force
+    Move-Item -LiteralPath $outputTemp -Destination $outputPath -Force
 }
 catch {
     Stop-WithError -Message "could not write output file: $($_.Exception.Message)"
@@ -205,7 +255,7 @@ finally {
     }
 }
 
-Write-Host "Wrote $($items.Count) video(s) to $playlistId.json"
+Write-Host "Wrote $($items.Count) video(s) to $OutputFile"
 if ($skipped -gt 0) {
     [Console]::Error.WriteLine(
         "Skipped $skipped video(s) with unavailable durations."
