@@ -1,4 +1,44 @@
-# YouTube Playlist Manifest Generator
+# Playlist Manifest Generator
+
+## Windows desktop app
+
+Download `PlaylistManifestGenerator.exe` and double-click it on Windows 10 or 11
+(x64). The app is a single executable and needs no installer, Python, or FFmpeg.
+If you are signed in to GitHub, the `PlaylistManifestGenerator-Windows-x64`
+ZIP is available under **Artifacts** on a successful
+[Windows build run](https://github.com/zshall/playlist-manifest-generator/actions/workflows/windows-build.yml).
+Extract the executable from the ZIP before running it.
+
+- **YouTube** accepts a playlist URL or a watch URL with a playlist ID. The app
+  defaults to a loop manifest. Choose **YouTube playlist manifest** in
+  **Settings** and save the setting to use the compact format instead.
+- **Archive.org** accepts a video item or collection URL, or a bare identifier.
+  It creates a loop manifest from public MP4 sources in player order.
+
+Choose an output file and select **Generate manifest**. After a loop manifest is
+saved, the TVS channel example uses the source title and output filename.
+
+YouTube uses `yt-dlp.exe` next to the app or on `PATH` if available. On first use,
+the app automatically downloads the official Windows release when it cannot find
+an existing copy. **Settings → Update yt-dlp** installs or refreshes an app-managed
+copy in `%LOCALAPPDATA%\PlaylistManifestGenerator`, which the app then uses for
+YouTube. Archive.org generation uses the Internet Archive directly.
+
+### Build from source on Windows
+
+Use the 64-bit edition of Python 3.11 or newer with Tkinter installed, then run
+these PowerShell commands from the repository root:
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --name PlaylistManifestGenerator --workpath build/work --specpath build --distpath dist playlist_manifest_app.py
+```
+
+The executable is written to `dist\PlaylistManifestGenerator.exe`.
+
+## Command-line scripts
 
 The Bash script `playlist-generator.sh` and the native Windows PowerShell
 script `playlist-generator.ps1` use
