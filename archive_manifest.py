@@ -3,7 +3,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
-from http.client import HTTPException
+from http.client import HTTPException, IncompleteRead
 from itertools import islice
 import json
 import math
@@ -67,6 +67,8 @@ def fetch(path, operation):
                     operation.check()
                     data.extend(chunk)
                 operation.check()
+                if response.length:
+                    raise IncompleteRead(bytes(data), response.length)
                 return data.decode("utf-8")
         except HTTPError as error:
             error.close()

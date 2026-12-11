@@ -1,5 +1,6 @@
 import hashlib
 import html
+from http.client import HTTPResponse
 import io
 import json
 from pathlib import Path
@@ -103,6 +104,21 @@ class ManifestTests(unittest.TestCase):
             with self.assertRaises(OperationStopped):
                 fetch("/metadata/example", operation)
         request.assert_called_once()
+
+    def test_archive_retries_truncated_http_body(self):
+        def response(body):
+            socket = Mock()
+            socket.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n" + body)
+            reply = HTTPResponse(socket)
+            reply.begin()
+            return reply
+
+        operation = Operation()
+        with patch("archive_manifest.urlopen", side_effect=[response(b"ab"), response(b"abcd")]) as request, \
+                patch.object(operation, "wait") as retry_wait:
+            self.assertEqual(fetch("/metadata/example", operation), "abcd")
+        self.assertEqual(request.call_count, 2)
+        retry_wait.assert_called_once_with(1)
 
     def test_failed_json_write_leaves_existing_manifest_intact(self):
         with TemporaryDirectory() as folder:
