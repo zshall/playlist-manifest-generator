@@ -86,8 +86,32 @@ The resulting file has this shape:
 }
 ```
 
-For now, `version` is always `1`. Every generated entry uses the `video`
-engine and a full YouTube watch URL in `props`.
+The YouTube generators use `version` 1, the `video` engine, and a full YouTube
+watch URL in `props`.
+
+## Archive.org loop manifest
+
+Use the Archive.org script with an item or collection URL, or with its bare
+identifier. It requires Python 3.8 or newer and uses the standard library.
+
+```bash
+python3 archive-manifest-generator.py 'https://archive.org/details/uanvideo'
+python3 archive-manifest-generator.py --output home-movies-loop.json lavellefamily
+```
+
+On Windows, use `py -3` in place of `python3`. Without `-o` or `--output`, the
+script writes `<identifier>.json` in the current directory.
+
+The script follows the embedded player's playlist order. For each entry it
+prefers the public MP4 with the highest listed resolution. It reads the
+duration in seconds from the selected file's metadata when available and
+falls back to the playlist duration. Entries without a public MP4 with a
+known duration are skipped with a warning.
+
+For a collection, the script processes video items in identifier order. It
+reads metadata and player HTML and writes the version 1 loop format with
+direct MP4 URLs in `props`. An existing output file is replaced only after
+a non-empty manifest has been generated.
 
 ## Output filename
 
@@ -119,7 +143,7 @@ before or after the playlist URL.
 - Bash on macOS or Linux
 - Windows PowerShell 5.1 or PowerShell 7 on Windows
 
-The scripts do not require `jq`, Python, or FFmpeg. If you install `yt-dlp`
+The YouTube scripts do not require `jq`, Python, or FFmpeg. If you install `yt-dlp`
 with Python, then Python is required by that installation of `yt-dlp`, but not
 by the generator scripts themselves.
 
