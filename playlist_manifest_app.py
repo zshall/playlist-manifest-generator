@@ -114,7 +114,7 @@ class ProviderTab(ttk.Frame):
             name = json.dumps(title or ("Playlist name" if self.name == "YouTube" else "Archive.org title"),
                               ensure_ascii=False)
             source = json.dumps(filename or "playlist.json", ensure_ascii=False)
-            example = f"- number: 123\n  name: {name}\n  abbr: EX\n  loop:\n    src: {source}"
+            example = f"- number: 123\n  info:\n    title: {name}\n  loop:\n    src: {source}"
         self.preview_title.configure(text=heading)
         self.preview.configure(state="normal")
         self.preview.delete("1.0", "end")
