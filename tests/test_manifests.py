@@ -4,18 +4,19 @@ from http.client import HTTPResponse
 import io
 import json
 from pathlib import Path
+import ssl
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
 from unittest.mock import Mock, patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 from archive_manifest import ArchiveRequestError, fetch, parse_identifier, read_archive, read_collection
 from manifest_files import loop_manifest, write_json
 from operation import Operation, OperationStopped
 from youtube_manifest import playlist_id, read_youtube, youtube_loop
-from ytdlp import EXECUTABLE, RELEASE_API, YtDlp
+from ytdlp import EXECUTABLE, RELEASE_API, YtDlp, open_release_url
 
 
 class ManifestTests(unittest.TestCase):
@@ -158,6 +159,26 @@ class ManifestTests(unittest.TestCase):
 
 
 class UpdateTests(unittest.TestCase):
+    def test_release_request_loads_bundled_roots_on_an_empty_trust_store(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.assertEqual(context.get_ca_certs(), [])
+
+        with patch("ytdlp.ssl.create_default_context", return_value=context), patch("ytdlp.urlopen") as request:
+            open_release_url(RELEASE_API)
+
+        self.assertIs(request.call_args.kwargs["context"], context)
+        self.assertTrue(context.get_ca_certs())
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
+    def test_release_request_reports_untrusted_certificates(self):
+        problem = ssl.SSLCertVerificationError(1, "certificate verify failed")
+        problem.verify_message = "unable to get local issuer certificate"
+        with patch("ytdlp.urlopen", side_effect=URLError(problem)) as request:
+            with self.assertRaisesRegex(ValueError, "Could not verify GitHub's HTTPS certificate"):
+                open_release_url(RELEASE_API)
+        request.assert_called_once()
+
     def test_install_update_and_failed_download(self):
         original = b"original executable"
         replacement = b"replacement executable"

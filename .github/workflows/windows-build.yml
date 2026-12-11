@@ -18,11 +18,11 @@ jobs:
         with:
           python-version: '3.11'
           architecture: x64
-      - run: python -m unittest discover -s tests -v
       - run: python -m pip install -r requirements-build.txt
+      - run: python -m unittest discover -s tests -v
       - run: >-
           python -m PyInstaller --onefile --windowed --name PlaylistManifestGenerator
-          --workpath build/work --specpath build --distpath dist playlist_manifest_app.py
+          --copy-metadata certifi --workpath build/work --specpath build --distpath dist playlist_manifest_app.py
       - uses: actions/upload-artifact@v4
         with:
           name: PlaylistManifestGenerator-Windows-x64

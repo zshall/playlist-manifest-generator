@@ -28,7 +28,9 @@ YouTube uses `yt-dlp.exe` next to the app or on `PATH` if available. On first us
 the app automatically downloads the official Windows release when it cannot find
 an existing copy. **Settings → Update yt-dlp** installs or refreshes an app-managed
 copy in `%LOCALAPPDATA%\PlaylistManifestGenerator`, which the app then uses for
-YouTube. Archive.org generation uses the Internet Archive directly.
+YouTube. The executable includes the [Certifi CA bundle](https://github.com/certifi/python-certifi)
+to verify GitHub downloads on fresh Windows installations. Archive.org generation
+uses the Internet Archive directly.
 
 ### Build from source on Windows
 
@@ -46,7 +48,7 @@ To test and build from PowerShell directly, run:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --name PlaylistManifestGenerator --workpath build/work --specpath build --distpath dist playlist_manifest_app.py
+.\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --name PlaylistManifestGenerator --copy-metadata certifi --workpath build/work --specpath build --distpath dist playlist_manifest_app.py
 ```
 
 The executable is written to `dist\PlaylistManifestGenerator.exe`.

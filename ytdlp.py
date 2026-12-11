@@ -4,13 +4,17 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryFile
 from threading import Thread
 from time import monotonic
+from urllib.error import URLError
 from urllib.request import Request, urlopen
+
+import certifi
 
 
 RELEASE_API = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
@@ -21,7 +25,17 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 def open_release_url(url):
     request = Request(url, headers={"User-Agent": "Playlist-Manifest-Generator"})
-    return urlopen(request, timeout=30)
+    context = ssl.create_default_context()
+    # A new Windows installation may not have cached the issuer chain yet.
+    context.load_verify_locations(cafile=certifi.where())
+    try:
+        return urlopen(request, timeout=30, context=context)
+    except URLError as error:
+        if isinstance(error.reason, ssl.SSLCertVerificationError):
+            raise ValueError(
+                f"Could not verify GitHub's HTTPS certificate.\n\n{error.reason.verify_message}"
+            ) from error
+        raise
 
 
 def stop_process(process):

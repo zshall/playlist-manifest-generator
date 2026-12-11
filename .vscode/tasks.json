@@ -11,6 +11,7 @@
                 "--onefile",
                 "--windowed",
                 "--name", "PlaylistManifestGenerator",
+                "--copy-metadata", "certifi",
                 "--workpath", "build/work",
                 "--specpath", "build",
                 "--distpath", "dist",
