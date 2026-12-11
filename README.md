@@ -32,12 +32,19 @@ YouTube. Archive.org generation uses the Internet Archive directly.
 
 ### Build from source on Windows
 
-Use the 64-bit edition of Python 3.11 or newer with Tkinter installed, then run
-these PowerShell commands from the repository root:
+Use the 64-bit edition of Python 3.11 or newer with Tkinter installed. Set up
+the build environment once from the repository root in PowerShell:
 
 ```powershell
 py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+```
+
+In VS Code, press **Ctrl+Shift+B** to run **Build Windows executable**.
+
+To test and build from PowerShell directly, run:
+
+```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 .\.venv\Scripts\python.exe -m PyInstaller --onefile --windowed --name PlaylistManifestGenerator --workpath build/work --specpath build --distpath dist playlist_manifest_app.py
 ```

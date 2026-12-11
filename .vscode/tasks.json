@@ -1,0 +1,29 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build Windows executable",
+            "type": "process",
+            "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+            "args": [
+                "-m", "PyInstaller",
+                "--noconfirm",
+                "--onefile",
+                "--windowed",
+                "--name", "PlaylistManifestGenerator",
+                "--workpath", "build/work",
+                "--specpath", "build",
+                "--distpath", "dist",
+                "playlist_manifest_app.py"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": []
+        }
+    ]
+}
