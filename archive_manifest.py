@@ -9,11 +9,13 @@ import json
 import math
 from pathlib import Path
 import re
+import ssl
 import sys
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
+from https_context import create_https_context
 from manifest_files import loop_manifest, write_json
 from operation import Operation
 
@@ -55,13 +57,14 @@ def retry_after(error, fallback):
 
 def fetch(path, operation):
     request = Request(ARCHIVE + path, headers={"User-Agent": "archive-manifest-generator/1.0"})
+    context = create_https_context()
     for attempt in range(3):
         operation.check()
         operation.log(f"GET {path}", detail=True)
         operation.check()
         delay = 2 ** attempt
         try:
-            with urlopen(request, timeout=15) as response:
+            with urlopen(request, timeout=15, context=context) as response:
                 data = bytearray()
                 while chunk := response.read1(64 * 1024):
                     operation.check()
@@ -79,6 +82,11 @@ def fetch(path, operation):
             reason = str(error)
         except (OSError, HTTPException) as error:
             operation.check()
+            reason = error.reason if isinstance(error, URLError) else error
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                raise ArchiveRequestError(
+                    path, f"could not verify Archive.org's HTTPS certificate ({reason.verify_message})"
+                ) from error
             if attempt == 2:
                 raise ArchiveRequestError(path, error) from error
             reason = str(error)

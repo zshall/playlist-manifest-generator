@@ -121,6 +121,33 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(request.call_count, 2)
         retry_wait.assert_called_once_with(1)
 
+    def test_archive_request_loads_bundled_roots_on_an_empty_trust_store(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.assertEqual(context.get_ca_certs(), [])
+        response = Mock(length=0)
+        response.read1.side_effect = [b"{}", b""]
+
+        with patch("https_context.ssl.create_default_context", return_value=context), \
+                patch("archive_manifest.urlopen") as request:
+            request.return_value.__enter__.return_value = response
+            self.assertEqual(fetch("/metadata/example", Operation()), "{}")
+
+        self.assertIs(request.call_args.kwargs["context"], context)
+        self.assertTrue(context.get_ca_certs())
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
+    def test_archive_request_reports_untrusted_certificates_without_retrying(self):
+        problem = ssl.SSLCertVerificationError(1, "certificate verify failed")
+        problem.verify_message = "self-signed certificate in certificate chain"
+        operation = Operation()
+        with patch("archive_manifest.urlopen", side_effect=URLError(problem)) as request, \
+                patch.object(operation, "wait") as retry_wait:
+            with self.assertRaisesRegex(ArchiveRequestError, problem.verify_message):
+                fetch("/metadata/example", operation)
+        request.assert_called_once()
+        retry_wait.assert_not_called()
+
     def test_failed_json_write_leaves_existing_manifest_intact(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "playlist.json"
@@ -163,7 +190,7 @@ class UpdateTests(unittest.TestCase):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         self.assertEqual(context.get_ca_certs(), [])
 
-        with patch("ytdlp.ssl.create_default_context", return_value=context), patch("ytdlp.urlopen") as request:
+        with patch("https_context.ssl.create_default_context", return_value=context), patch("ytdlp.urlopen") as request:
             open_release_url(RELEASE_API)
 
         self.assertIs(request.call_args.kwargs["context"], context)

@@ -28,9 +28,8 @@ YouTube uses `yt-dlp.exe` next to the app or on `PATH` if available. On first us
 the app automatically downloads the official Windows release when it cannot find
 an existing copy. **Settings → Update yt-dlp** installs or refreshes an app-managed
 copy in `%LOCALAPPDATA%\PlaylistManifestGenerator`, which the app then uses for
-YouTube. The executable includes the [Certifi CA bundle](https://github.com/certifi/python-certifi)
-to verify GitHub downloads on fresh Windows installations. Archive.org generation
-uses the Internet Archive directly.
+YouTube. The executable uses the [Certifi CA bundle](https://github.com/certifi/python-certifi)
+alongside the system trust store to verify HTTPS requests to GitHub and Archive.org.
 
 ### Build from source on Windows
 

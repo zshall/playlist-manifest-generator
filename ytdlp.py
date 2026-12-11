@@ -14,7 +14,7 @@ from time import monotonic
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-import certifi
+from https_context import create_https_context
 
 
 RELEASE_API = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
@@ -25,11 +25,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 def open_release_url(url):
     request = Request(url, headers={"User-Agent": "Playlist-Manifest-Generator"})
-    context = ssl.create_default_context()
-    # A new Windows installation may not have cached the issuer chain yet.
-    context.load_verify_locations(cafile=certifi.where())
     try:
-        return urlopen(request, timeout=30, context=context)
+        return urlopen(request, timeout=30, context=create_https_context())
     except URLError as error:
         if isinstance(error.reason, ssl.SSLCertVerificationError):
             raise ValueError(
