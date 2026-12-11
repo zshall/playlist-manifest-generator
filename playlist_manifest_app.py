@@ -4,16 +4,19 @@ import json
 import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
+from time import strftime
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from archive_manifest import parse_identifier, read_archive
 from manifest_files import loop_manifest, write_json
+from operation import Operation
 from youtube_manifest import LOOP, YOUTUBE_PLAYLIST, playlist_id, read_youtube, youtube_loop
 from ytdlp import YtDlp
 
 
 APP_NAME = "Playlist Manifest Generator"
+MIN_WINDOW_HEIGHT = 570
 BACKGROUND = "#f1f4f8"
 PANEL = "#ffffff"
 TEXT = "#17273a"
@@ -26,6 +29,7 @@ def configure_styles(root):
     style.theme_use("clam")
     style.configure(".", font="TkDefaultFont", foreground=TEXT, background=PANEL)
     style.configure("Shell.TFrame", background=BACKGROUND)
+    style.configure("Shell.TCheckbutton", background=BACKGROUND)
     style.configure("TNotebook", background=BACKGROUND, borderwidth=0, tabmargins=(0, 0, 0, 0))
     style.configure("TNotebook.Tab", padding=(18, 9), background="#e1e8f0")
     style.map("TNotebook.Tab", padding=[],
@@ -121,10 +125,13 @@ class ProviderTab(ttk.Frame):
         self.clipboard_clear()
         self.clipboard_append(self.preview.get("1.0", "end-1c"))
 
-    def set_busy(self, busy):
+    def set_busy(self, busy, active):
         state = ["disabled"] if busy else ["!disabled"]
-        for widget in (self.source_entry, self.output_entry, self.browse_button, self.save_button):
+        for widget in (self.source_entry, self.output_entry, self.browse_button):
             widget.state(state)
+        self.save_button.configure(text="Stop" if active else "Generate manifest",
+                                   command=self.app.stop if active else lambda: self.app.generate(self))
+        self.save_button.state(["!disabled"] if active else state)
 
 
 class Application:
@@ -137,10 +144,12 @@ class Application:
         self.progress = SimpleQueue()
         self.job = None
         self.completed = None
+        self.operation = None
+        self.active_provider = None
 
         root.title(APP_NAME)
-        root.geometry("640x550")
-        root.minsize(560, 505)
+        root.geometry("640x580")
+        root.minsize(560, MIN_WINDOW_HEIGHT)
         root.protocol("WM_DELETE_WINDOW", self.close)
         configure_styles(root)
         shell = ttk.Frame(root, padding=14, style="Shell.TFrame")
@@ -148,7 +157,7 @@ class Application:
         shell.columnconfigure(0, weight=1)
         shell.rowconfigure(0, weight=1)
         self.tabs = ttk.Notebook(shell)
-        self.tabs.grid(row=0, column=0, sticky="nsew")
+        self.tabs.grid(row=0, column=0, columnspan=2, sticky="nsew")
         self.tabs.enable_traversal()
         self.youtube = ProviderTab(self, "YouTube", "YouTube playlist URL",
                                    "Paste a playlist URL or a video URL that includes a playlist.", playlist_id)
@@ -162,9 +171,49 @@ class Application:
         ttk.Label(shell, textvariable=self.status, style="Status.TLabel", wraplength=455).grid(
             row=1, column=0, sticky="w", pady=(10, 0))
         self.activity = ttk.Progressbar(shell, mode="indeterminate", length=105)
-        self.activity.grid(row=1, column=0, sticky="e", pady=(10, 0))
+        self.activity.grid(row=1, column=1, sticky="e", pady=(10, 0))
         self.activity.grid_remove()
+        self.build_log(shell)
         self.youtube.source_entry.focus_set()
+
+    def build_log(self, shell):
+        self.verbose = tk.BooleanVar(self.root)
+        ttk.Checkbutton(shell, text="Verbose output", variable=self.verbose, style="Shell.TCheckbutton",
+                        command=self.toggle_log).grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.log_pane = ttk.Frame(shell)
+        self.log_pane.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        self.log_pane.columnconfigure(0, weight=1)
+        self.log_text = tk.Text(self.log_pane, height=8, width=1, wrap="word", font="TkFixedFont",
+                                background=PANEL, foreground=TEXT, relief="flat", padx=8, pady=6,
+                                state="disabled", takefocus=True)
+        self.log_text.grid(row=0, column=0, sticky="ew")
+        scrollbar = ttk.Scrollbar(self.log_pane, orient="vertical", command=self.log_text.yview)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.log_text.configure(yscrollcommand=scrollbar.set)
+        self.log_pane.grid_remove()
+
+    def toggle_log(self):
+        if self.verbose.get():
+            self.log_pane.grid()
+            self.root.minsize(560, MIN_WINDOW_HEIGHT + self.log_pane.winfo_reqheight() + 6)
+            self.log_text.see("end")
+        else:
+            self.log_pane.grid_remove()
+            self.root.minsize(560, MIN_WINDOW_HEIGHT)
+
+    def append_log(self, lines, *, reset=False):
+        at_end = self.log_text.yview()[1] == 1.0
+        self.log_text.configure(state="normal")
+        if reset:
+            self.log_text.delete("1.0", "end")
+        self.log_text.insert("end", "".join(f"{line}\n" for line in lines))
+        self.log_text.configure(state="disabled")
+        if at_end or reset:
+            self.log_text.see("end")
+
+    def set_status(self, message):
+        self.status.set(message)
+        self.append_log([f"{strftime('%H:%M:%S')}  {message}"])
 
     def build_settings(self):
         page = ttk.Frame(self.tabs, padding=(22, 20))
@@ -230,7 +279,7 @@ class Application:
         self.tool_status.set(text)
 
     def update_tool(self):
-        self.start_job(lambda: self.downloader.update(self.progress.put), self.status.set,
+        self.start_job(self.downloader.update, self.set_status,
                        "Could not update yt-dlp")
 
     def generate(self, provider):
@@ -253,62 +302,91 @@ class Application:
         is_youtube = provider is self.youtube
         output_format = self.youtube_format if is_youtube else LOOP
 
-        def work():
+        def work(operation):
             warnings = []
+
+            def warn(message):
+                warnings.append(message)
+                operation.log(f"Warning: {message}", detail=True)
+
             if is_youtube:
-                title, videos = read_youtube(self.downloader, identifier, warnings.append, self.progress.put)
+                title, videos = read_youtube(self.downloader, identifier, warn, operation)
                 content = youtube_loop(videos) if output_format == LOOP else videos
             else:
-                self.progress.put("Reading Archive.org metadata and player playlists…")
-                title, content = read_archive(identifier, warnings.append)
+                title, content = read_archive(identifier, warn, operation)
+            operation.check()
+            operation.log(f"Writing {len(content):,} videos to {output.name}…")
+            operation.log(f"Output file: {output}", detail=True)
             data = loop_manifest(content) if output_format == LOOP else content
-            write_json(output, data)
+            write_json(output, data, before_replace=operation.begin_commit)
             return title, content, warnings
 
         def completed(result):
             title, content, warnings = result
             provider.output.set(str(output))
             provider.show_preview(output_format, title, output.name, content[0])
-            self.status.set(f"Saved {len(content)} video(s) to {output.name}.")
+            self.set_status(f"Saved {len(content):,} video(s) to {output.name}.")
             if warnings:
                 details = "\n".join(warning[:200] for warning in warnings[:6])
                 if len(warnings) > 6:
                     details += f"\nAnd {len(warnings) - 6} more."
                 messagebox.showwarning("Manifest saved with warnings", details, parent=self.root)
 
-        self.start_job(work, completed, "Could not generate manifest")
+        self.start_job(work, completed, "Could not generate manifest", provider=provider)
 
-    def start_job(self, work, completed, error_title):
+    def start_job(self, work, completed, error_title, *, provider=None):
+        self.active_provider = provider
+        self.operation = Operation(lambda message, detail: self.progress.put(
+            (strftime("%H:%M:%S"), message, detail)))
         self.set_busy(True)
-        self.status.set("Working…")
-        self.job = self.executor.submit(work)
+        self.append_log([], reset=True)
+        self.set_status("Working…")
+        self.job = self.executor.submit(work, self.operation)
         self.completed = completed
         self.root.after(80, self.poll_job, error_title)
 
+    def stop(self):
+        if self.operation.stop():
+            self.active_provider.save_button.configure(text="Stopping…")
+            self.active_provider.save_button.state(["disabled"])
+            message = "Stopping… waiting for active requests to finish."
+            self.status.set(message)
+            self.operation.log(message)
+
     def poll_job(self, error_title):
         finished = self.job.done()
+        lines = []
         try:
             while True:
-                self.status.set(self.progress.get_nowait())
+                stamp, message, detail = self.progress.get_nowait()
+                lines.append(f"{stamp}  {message}")
+                if not detail and not self.operation.stopping:
+                    self.status.set(message)
         except Empty:
             pass
+        if lines:
+            self.append_log(lines)
         if not finished:
             self.root.after(80, self.poll_job, error_title)
             return
-        job, completed = self.job, self.completed
+        job, completed, stopped = self.job, self.completed, self.operation.stopping
         self.job = self.completed = None
+        self.operation = self.active_provider = None
         self.set_busy(False)
         self.refresh_tool_status()
         try:
             result = job.result()
         except Exception as error:
-            self.show_error(error_title, error)
+            if stopped:
+                self.set_status("Generation stopped. No manifest was written.")
+            else:
+                self.show_error(error_title, error)
         else:
             completed(result)
 
     def set_busy(self, busy):
         for provider in (self.youtube, self.archive):
-            provider.set_busy(busy)
+            provider.set_busy(busy, busy and provider is self.active_provider)
         state = ["disabled"] if busy else ["!disabled"]
         for widget in (self.update_button, self.settings_button, *self.format_buttons):
             widget.state(state)
@@ -321,6 +399,7 @@ class Application:
 
     def show_error(self, title, error):
         self.status.set(title)
+        self.append_log([f"{strftime('%H:%M:%S')}  {title}. {error}"])
         messagebox.showerror(title, str(error), parent=self.root)
 
     def close(self):

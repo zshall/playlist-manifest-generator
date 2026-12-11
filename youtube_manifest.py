@@ -19,14 +19,15 @@ def playlist_id(value):
     return identifier
 
 
-def read_youtube(downloader, identifier, warn, progress):
-    response = downloader.playlist(f"{YOUTUBE}/playlist?list={identifier}", progress)
+def read_youtube(downloader, identifier, warn, operation):
+    response = downloader.playlist(f"{YOUTUBE}/playlist?list={identifier}", operation)
     entries = response.get("entries") if isinstance(response, dict) else None
     if not isinstance(entries, list) or not entries:
         raise ValueError("yt-dlp returned no videos for this playlist.")
 
     videos = []
     for entry in entries:
+        operation.check()
         if entry is None:
             warn("Skipped an unavailable video.")
             continue

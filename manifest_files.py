@@ -7,7 +7,7 @@ def loop_manifest(content):
     return {"version": 1, "content": content}
 
 
-def write_json(output, data):
+def write_json(output, data, *, before_replace=None):
     temporary_path = None
     try:
         with NamedTemporaryFile(
@@ -16,6 +16,8 @@ def write_json(output, data):
             temporary_path = Path(file.name)
             json.dump(data, file, indent=2, allow_nan=False)
             file.write("\n")
+        if before_replace is not None:
+            before_replace()
         temporary_path.replace(output)
     finally:
         if temporary_path is not None:

@@ -1,18 +1,32 @@
 import argparse
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+from http.client import HTTPException
+from itertools import islice
 import json
 import math
 from pathlib import Path
 import re
 import sys
+from urllib.error import HTTPError
 from urllib.parse import unquote, urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 from manifest_files import loop_manifest, write_json
+from operation import Operation
 
 
 ARCHIVE = "https://archive.org"
 IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+COLLECTION_WORKERS = 3
+
+
+class ArchiveRequestError(ValueError):
+    def __init__(self, path, reason, status=None):
+        super().__init__(f"could not fetch {path}: {reason}")
+        self.status = status
 
 
 def parse_identifier(value):
@@ -26,17 +40,55 @@ def parse_identifier(value):
     return value
 
 
-def fetch(path):
-    request = Request(ARCHIVE + path, headers={"User-Agent": "archive-manifest-generator/1.0"})
+def retry_after(error, fallback):
+    value = error.headers.get("Retry-After") if error.headers else None
+    if not value:
+        return fallback
+    if value.isascii() and value.isdecimal():
+        return int(value)
     try:
-        with urlopen(request, timeout=30) as response:
-            return response.read().decode("utf-8")
-    except OSError as error:
-        raise ValueError(f"could not fetch {path}: {error}") from error
+        target = parsedate_to_datetime(value)
+        return max(0, (target - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return fallback
 
 
-def fetch_json(path):
-    data = json.loads(fetch(path))
+def fetch(path, operation):
+    request = Request(ARCHIVE + path, headers={"User-Agent": "archive-manifest-generator/1.0"})
+    for attempt in range(3):
+        operation.check()
+        operation.log(f"GET {path}", detail=True)
+        operation.check()
+        delay = 2 ** attempt
+        try:
+            with urlopen(request, timeout=15) as response:
+                data = bytearray()
+                while chunk := response.read1(64 * 1024):
+                    operation.check()
+                    data.extend(chunk)
+                operation.check()
+                return data.decode("utf-8")
+        except HTTPError as error:
+            error.close()
+            operation.check()
+            delay = retry_after(error, delay)
+            if attempt == 2 or error.code not in (429, 500, 502, 503, 504) or delay > 30:
+                raise ArchiveRequestError(path, error, error.code) from error
+            reason = str(error)
+        except (OSError, HTTPException) as error:
+            operation.check()
+            if attempt == 2:
+                raise ArchiveRequestError(path, error) from error
+            reason = str(error)
+        operation.log(f"Archive.org request failed. Retrying in {delay:g} seconds…")
+        operation.log(f"{path}: {reason}", detail=True)
+        operation.wait(delay)
+
+
+def fetch_json(path, operation):
+    data = json.loads(fetch(path, operation))
+    if data == [] and path.startswith("/metadata/"):
+        raise ArchiveRequestError(path, "item metadata is unavailable", 404)
     if not isinstance(data, dict) or data.get("error"):
         message = data.get("error") if isinstance(data, dict) else "unexpected response"
         raise ValueError(f"{path}: {message}")
@@ -53,22 +105,27 @@ class ArchivePlayer(HTMLParser):
                 self.playlist = json.loads(playlist)
 
 
-def collection_items(identifier):
+def collection_items(identifier, operation):
     parameters = {
         "q": f"collection:{identifier} AND mediatype:movies",
         "fields": "identifier",
         "sorts": "identifier asc",
     }
+    cursors = set()
+    page = 1
     while True:
-        result = fetch_json("/services/search/v1/scrape?" + urlencode(parameters))
+        operation.log(f"Reading Archive.org collection index (page {page})…")
+        result = fetch_json("/services/search/v1/scrape?" + urlencode(parameters), operation)
         for item in result["items"]:
             yield item["identifier"]
         cursor = result.get("cursor")
         if not cursor:
             return
-        if cursor == parameters.get("cursor"):
+        if cursor in cursors:
             raise ValueError(f"search returned the same cursor for {identifier} twice")
+        cursors.add(cursor)
         parameters["cursor"] = cursor
+        page += 1
 
 
 def duration_seconds(value):
@@ -109,9 +166,9 @@ def warn_to_stderr(message):
     print(f"Warning: {message}", file=sys.stderr)
 
 
-def playlist_entries(identifier, metadata, warn=warn_to_stderr):
+def playlist_entries(identifier, metadata, warn, operation):
     player = ArchivePlayer()
-    player.feed(fetch(f"/embed/{identifier}"))
+    player.feed(fetch(f"/embed/{identifier}", operation))
     if not player.playlist:
         warn(f"{identifier} has no embedded playlist.")
         return
@@ -119,6 +176,7 @@ def playlist_entries(identifier, metadata, warn=warn_to_stderr):
     files = {file["name"]: file for file in metadata.get("files", [])}
     prefix = f"/download/{identifier}/"
     for entry in player.playlist:
+        operation.check()
         for url in mp4_sources(entry):
             path = unquote(urlsplit(url).path)
             file = files.get(path[len(prefix):], {}) if path.startswith(prefix) else {}
@@ -133,20 +191,60 @@ def playlist_entries(identifier, metadata, warn=warn_to_stderr):
             warn(f"{identifier}: skipping {title} (no public MP4 with a duration).")
 
 
-def read_entries(identifier, metadata, warn):
+def read_collection(identifier, warn, operation):
+    items = list(dict.fromkeys(collection_items(identifier, operation)))
+    operation.log(f"Found {len(items)} video items in the Archive.org collection.")
+    results = [[] for _ in items]
+    pending = iter(enumerate(items))
+    completed = video_count = 0
+
+    def read_item(item):
+        warnings = []
+        operation.log(f"Reading item {item}", detail=True)
+        try:
+            metadata = fetch_json(f"/metadata/{item}", operation)
+            videos = list(playlist_entries(item, metadata, warnings.append, operation))
+        except ArchiveRequestError as error:
+            if error.status not in (401, 403, 404, 410):
+                raise
+            warnings.append(f"{item}: skipping unavailable item ({error}).")
+            videos = []
+        return videos, warnings
+
+    with ThreadPoolExecutor(max_workers=COLLECTION_WORKERS) as workers:
+        active = {workers.submit(read_item, item): index
+                  for index, item in islice(pending, COLLECTION_WORKERS)}
+        while active:
+            operation.check()
+            done, _ = wait(active, timeout=0.2, return_when=FIRST_COMPLETED)
+            for future in done:
+                operation.check()
+                index = active.pop(future)
+                videos, warnings = future.result()
+                results[index] = videos
+                for warning in warnings:
+                    warn(warning)
+                completed += 1
+                video_count += len(videos)
+                operation.log(f"{items[index]}: found {len(videos)} playable video(s).", detail=True)
+                operation.log(f"Archive.org items {completed:,}/{len(items):,} checked · {video_count:,} videos found")
+                for next_index, item in islice(pending, 1):
+                    active[workers.submit(read_item, item)] = next_index
+    return [video for item in results for video in item]
+
+
+def read_archive(identifier, warn=warn_to_stderr, operation=None):
+    operation = operation or Operation()
+    operation.log(f"Reading Archive.org metadata for {identifier}…")
+    metadata = fetch_json(f"/metadata/{identifier}", operation)
     media_type = metadata.get("metadata", {}).get("mediatype")
     if media_type == "movies":
-        yield from playlist_entries(identifier, metadata, warn)
+        operation.log(f"Reading the Archive.org player playlist for {identifier}…")
+        content = list(playlist_entries(identifier, metadata, warn, operation))
     elif media_type == "collection":
-        for item in collection_items(identifier):
-            yield from playlist_entries(item, fetch_json(f"/metadata/{item}"), warn)
+        content = read_collection(identifier, warn, operation)
     else:
         raise ValueError(f"{identifier} is not a video item or collection")
-
-
-def read_archive(identifier, warn=warn_to_stderr):
-    metadata = fetch_json(f"/metadata/{identifier}")
-    content = list(read_entries(identifier, metadata, warn))
     if not content:
         raise ValueError("no playable MP4s with durations found")
     title = metadata["metadata"].get("title")

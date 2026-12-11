@@ -18,6 +18,12 @@ Extract the executable from the ZIP before running it.
 Choose an output file and select **Generate manifest**. After a loop manifest is
 saved, the TVS channel example uses the source title and output filename.
 
+Large Archive.org collections can take several minutes. The status line shows
+how many items have been checked and how many playable videos were found.
+Turn on **Verbose output** to see requests, retries, and skipped items.
+**Stop** cancels generation without replacing the destination. It can take a
+few seconds for active network requests to finish or time out.
+
 YouTube uses `yt-dlp.exe` next to the app or on `PATH` if available. On first use,
 the app automatically downloads the official Windows release when it cannot find
 an existing copy. **Settings → Update yt-dlp** installs or refreshes an app-managed

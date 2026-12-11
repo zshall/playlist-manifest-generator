@@ -3,12 +3,16 @@ import html
 import io
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
-from archive_manifest import parse_identifier, read_archive
+from archive_manifest import ArchiveRequestError, fetch, parse_identifier, read_archive, read_collection
 from manifest_files import loop_manifest, write_json
+from operation import Operation, OperationStopped
 from youtube_manifest import playlist_id, read_youtube, youtube_loop
 from ytdlp import EXECUTABLE, RELEASE_API, YtDlp
 
@@ -22,7 +26,7 @@ class ManifestTests(unittest.TestCase):
             "entries": [{"id": "first", "duration": 12.5}, {"id": "missing", "duration": None}],
         }
         warnings = []
-        title, videos = read_youtube(downloader, playlist, warnings.append, Mock())
+        title, videos = read_youtube(downloader, playlist, warnings.append, Operation())
         self.assertEqual(downloader.playlist.call_args.args[0],
                          "https://www.youtube.com/playlist?list=PL-example")
         self.assertEqual(title, "Example playlist")
@@ -49,15 +53,56 @@ class ManifestTests(unittest.TestCase):
         ]
         markup = f'<play-av playlist="{html.escape(json.dumps(entries), quote=True)}"></play-av>'
         with patch("archive_manifest.fetch_json", side_effect=[
-            collection, {"items": [{"identifier": "item"}], "cursor": "second+page"}, item, {"items": []},
+            collection, {"items": [{"identifier": "item"}], "cursor": "second+page"}, {"items": []}, item,
         ]) as fetch_json, patch("archive_manifest.fetch", return_value=markup):
             warnings = []
             title, content = read_archive(identifier, warnings.append)
-        self.assertIn("cursor=second%2Bpage", fetch_json.call_args.args[0])
+        self.assertIn("cursor=second%2Bpage", fetch_json.call_args_list[2].args[0])
         self.assertEqual(title, "Example collection")
         self.assertEqual([entry["duration"] for entry in content], [84.5, 42])
         self.assertTrue(content[0]["props"].endswith("/first%20clip.mp4"))
         self.assertIn("Missing", warnings[0])
+
+    def test_collection_keeps_identifier_order_when_workers_finish_out_of_order(self):
+        second_finished = Event()
+        logs = []
+
+        def report(message, detail):
+            logs.append(message)
+            if message.startswith("second: found"):
+                second_finished.set()
+
+        def fetch_item(path, operation):
+            if path.endswith("/gone"):
+                raise ArchiveRequestError(path, "HTTP Error 404", 404)
+            return {}
+
+        def playlist(identifier, metadata, warn, operation):
+            if identifier == "first":
+                self.assertTrue(second_finished.wait(3))
+            return [{"props": identifier}]
+
+        warnings = []
+        with patch("archive_manifest.collection_items", return_value=["first", "gone", "second"]), \
+                patch("archive_manifest.fetch_json", side_effect=fetch_item), \
+                patch("archive_manifest.playlist_entries", side_effect=playlist):
+            content = read_collection("collection", warnings.append, Operation(report))
+        self.assertEqual([video["props"] for video in content], ["first", "second"])
+        self.assertIn("gone: skipping unavailable item", warnings[0])
+        self.assertIn("Archive.org items 3/3 checked · 2 videos found", logs)
+
+    def test_stop_interrupts_archive_retry_wait(self):
+        def report(message, detail):
+            if "Retrying" in message:
+                operation.stop()
+
+        operation = Operation(report)
+        error = HTTPError("https://archive.org/metadata/example", 429, "Too Many Requests",
+                          {"Retry-After": "20"}, io.BytesIO())
+        with patch("archive_manifest.urlopen", side_effect=error) as request:
+            with self.assertRaises(OperationStopped):
+                fetch("/metadata/example", operation)
+        request.assert_called_once()
 
     def test_failed_json_write_leaves_existing_manifest_intact(self):
         with TemporaryDirectory() as folder:
@@ -69,12 +114,38 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
             self.assertEqual(list(Path(folder).iterdir()), [path])
 
+    def test_stop_before_commit_leaves_existing_manifest_intact(self):
+        operation = Operation()
+        operation.stop()
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "playlist.json"
+            write_json(path, [{"id": "original"}])
+            with self.assertRaises(OperationStopped):
+                write_json(path, [{"id": "new"}], before_replace=operation.begin_commit)
+            self.assertEqual(json.loads(path.read_bytes()), [{"id": "original"}])
+            self.assertEqual(list(Path(folder).iterdir()), [path])
+
+    def test_stop_ends_running_yt_dlp_process(self):
+        def report(message, detail):
+            if message == "started":
+                operation.stop()
+
+        operation = Operation(report)
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            downloader = YtDlp(directory)
+            command = [sys.executable, "-u", "-c", "import sys, time; print('started', file=sys.stderr); time.sleep(60)"]
+            with (directory / "stdout").open("wb") as output, downloader.start_process(command, output) as process:
+                with self.assertRaises(OperationStopped):
+                    downloader.wait_for_playlist(process, operation)
+                self.assertIsNotNone(process.poll())
+
 
 class UpdateTests(unittest.TestCase):
     def test_install_update_and_failed_download(self):
         original = b"original executable"
         replacement = b"replacement executable"
-        progress = Mock()
+        operation = Operation()
 
         def release_response(version, expected):
             digest = hashlib.sha256(expected).hexdigest()
@@ -88,20 +159,20 @@ class UpdateTests(unittest.TestCase):
                 release_response("2026.12.01", original), io.BytesIO(original),
                 release_response("2026.12.01", original),
             ]) as download:
-                downloader.update(progress)
+                downloader.update(operation)
                 self.assertEqual(downloader.find().read_bytes(), original)
-                self.assertIn("up to date", downloader.update(progress))
+                self.assertIn("up to date", downloader.update(operation))
                 self.assertEqual(download.call_args.args[0], RELEASE_API)
             with patch("ytdlp.open_release_url", side_effect=[
                 release_response("2026.12.02", replacement), io.BytesIO(b"incomplete"),
             ]), self.assertRaisesRegex(ValueError, "SHA-256"):
-                downloader.update(progress)
+                downloader.update(operation)
             self.assertEqual(downloader.managed.read_bytes(), original)
             self.assertEqual(list(Path(folder).iterdir()), [downloader.managed])
             with patch("ytdlp.open_release_url", side_effect=[
                 release_response("2026.12.02", replacement), io.BytesIO(replacement),
             ]):
-                downloader.update(progress)
+                downloader.update(operation)
             self.assertEqual(downloader.managed.read_bytes(), replacement)
 
 
