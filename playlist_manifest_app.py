@@ -93,8 +93,14 @@ class ProviderTab(ttk.Frame):
                 identifier = self.parse_source(self.source.get().strip())
             except (argparse.ArgumentTypeError, ValueError):
                 pass  # The output can be chosen before the source is valid.
-        documents = Path.home() / "Documents"
-        parent = current.parent if current.is_absolute() else documents
+        parent = Path.home() / "Documents"
+        for folder in (self.app.last_save_folder, current.parent):
+            try:
+                if folder is not None and folder.is_absolute() and folder.is_dir():
+                    parent = folder
+                    break
+            except OSError:
+                continue  # The previous export folder may be unavailable.
         selection = filedialog.asksaveasfilename(
             parent=self.app.root, title="Choose a manifest file", initialdir=parent,
             initialfile=current.name or f"{identifier or 'playlist'}.json",
@@ -138,7 +144,11 @@ class Application:
     def __init__(self, root, app_data):
         self.root = root
         self.settings_file = app_data / "settings.json"
-        self.youtube_format = self.load_format()
+        settings = self.load_settings()
+        youtube_format = settings.get("youtube_format")
+        self.youtube_format = youtube_format if youtube_format in (LOOP, YOUTUBE_PLAYLIST) else LOOP
+        saved_folder = settings.get("last_save_folder")
+        self.last_save_folder = Path(saved_folder) if isinstance(saved_folder, str) and saved_folder else None
         self.downloader = YtDlp(app_data)
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.progress = SimpleQueue()
@@ -247,20 +257,24 @@ class Application:
                                           command=self.save_settings)
         self.settings_button.grid(row=9, column=0, sticky="ew", pady=(18, 0))
 
-    def load_format(self):
+    def load_settings(self):
         try:
             data = json.loads(self.settings_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return LOOP
-        value = data.get("youtube_format") if isinstance(data, dict) else None
-        return value if value in (LOOP, YOUTUBE_PLAYLIST) else LOOP
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def write_settings(self, **changes):
+        settings = self.load_settings()
+        settings.update(changes)
+        self.settings_file.parent.mkdir(parents=True, exist_ok=True)
+        write_json(self.settings_file, settings)
 
     def save_settings(self):
         value = self.selected_format.get()
         try:
-            self.settings_file.parent.mkdir(parents=True, exist_ok=True)
-            write_json(self.settings_file, {"youtube_format": value})
-        except OSError as error:
+            self.write_settings(youtube_format=value)
+        except (OSError, ValueError) as error:
             self.show_error("Could not save settings", error)
             return
         if value != self.youtube_format:
@@ -323,6 +337,11 @@ class Application:
 
         def completed(result):
             title, content, warnings = result
+            self.last_save_folder = output.parent
+            try:
+                self.write_settings(last_save_folder=str(self.last_save_folder))
+            except (OSError, ValueError) as error:
+                warnings.insert(0, f"Could not save the folder preference for future sessions. {error}")
             provider.output.set(str(output))
             provider.show_preview(output_format, title, output.name, content[0])
             self.set_status(f"Saved {len(content):,} video(s) to {output.name}.")
